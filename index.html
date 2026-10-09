@@ -838,7 +838,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
         <button class="btn bp" id="btn-pdf-manual-load" type="button" onclick="openPdfPlanPicker('manual')">📌 Precargar plano para referenciar</button>
         <div class="pdf-mode-note">El plano se mostrará sobre el predio y luego podrá marcar al menos tres pares de puntos de referencia.</div>
       </div>
-      <input type="file" id="pdf-fi" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,application/pdf,image/png,image/jpeg,image/tiff" style="display:none">
+      <input type="file" id="pdf-fi" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.heic,.heif,.webp,.avif,.bmp,application/pdf,image/*" style="display:none">
       <label class="ltog" id="pdf-toggle-row" style="display:none;margin-top:5px">
         <input type="checkbox" id="cb-pdf-plan" checked><span style="flex:1">Imagen del plano</span><span class="lbadge">ref</span>
       </label>
@@ -1136,7 +1136,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/sql-wasm.js" integrity="sha384-8D3Rsfo535FqoC1pHCCQMrNf75UgzyoG/HQm9zOzITRrz3QKzecc2E7JXKGCXoWu" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous"></script>
 <script>
-const APP_VERSION='2026-08-27-movil-v56';
+const APP_VERSION='2026-10-09-formatos-foto-v57';
 window.BTMM_APP_VERSION=APP_VERSION;
 /* ── REGISTRO DE ERRORES EN RUNTIME (sanitizado, solo en memoria) ──
    Captura errores no manejados y rechazos de promesas para diagnóstico.
@@ -1226,15 +1226,37 @@ function _revisarPdf(buf){
   const nota=hallazgos.length?'Los indicadores pueden aparecer también dentro de datos comprimidos (falsos positivos). Este visor solo convierte el plano a imagen con la ejecución de scripts deshabilitada; los indicadores importan sobre todo si abre el archivo en otro programa.':'';
   return{nivel:_peorNivel(hallazgos),hallazgos,nota};
 }
+/* Identifica el formato real de una imagen por sus bytes de cabecera.
+   Incluye los formatos de cámara de teléfono (HEIC/HEIF, WEBP, AVIF): sin ellos
+   una foto del móvil se marcaba como «el contenido no corresponde a una imagen»,
+   en rojo, y el usuario la cancelaba creyendo que era peligrosa. */
+function _formatoImagen(b){
+  if(b.length<12)return null;
+  const txt=(i,n)=>{let s='';for(let k=0;k<n;k++)s+=String.fromCharCode(b[i+k]);return s;};
+  if(b[0]===0x89&&b[1]===0x50&&b[2]===0x4E&&b[3]===0x47)return 'png';
+  if(b[0]===0xFF&&b[1]===0xD8&&b[2]===0xFF)return 'jpg';
+  if((b[0]===0x49&&b[1]===0x49&&b[2]===0x2A&&b[3]===0)||(b[0]===0x4D&&b[1]===0x4D&&b[2]===0&&b[3]===0x2A))return 'tif';
+  if(txt(0,4)==='RIFF'&&txt(8,4)==='WEBP')return 'webp';
+  if(b[0]===0x42&&b[1]===0x4D)return 'bmp';
+  if(txt(0,4)==='GIF8')return 'gif';
+  // Contenedores ISO-BMFF: la marca de la caja `ftyp` distingue HEIC de AVIF.
+  if(txt(4,4)==='ftyp'){
+    const marca=txt(8,4).toLowerCase();
+    if(['avif','avis'].indexOf(marca)>=0)return 'avif';
+    if(['heic','heix','heim','heis','hevc','hevx','mif1','msf1'].indexOf(marca)>=0)return 'heic';
+  }
+  return null;
+}
+/* Extensiones que se consideran coherentes con cada formato real. */
+const _EXT_IMG={png:['png'],jpg:['jpg','jpeg','jpe'],tif:['tif','tiff'],
+  webp:['webp'],bmp:['bmp'],gif:['gif'],avif:['avif'],heic:['heic','heif','hif']};
 function _revisarImagen(buf,nombre){
-  const b=new Uint8Array(buf.slice(0,12));const hallazgos=[];
-  const esPng=b[0]===0x89&&b[1]===0x50&&b[2]===0x4E&&b[3]===0x47;
-  const esJpg=b[0]===0xFF&&b[1]===0xD8&&b[2]===0xFF;
-  const esTif=(b[0]===0x49&&b[1]===0x49&&b[2]===0x2A&&b[3]===0)||(b[0]===0x4D&&b[1]===0x4D&&b[2]===0&&b[3]===0x2A);
+  const b=new Uint8Array(buf.slice(0,16));const hallazgos=[];
   const ext=(nombre.split('.').pop()||'').toLowerCase();
-  const tipoReal=esPng?'png':esJpg?'jpg':esTif?'tif':null;
-  if(!tipoReal)hallazgos.push(['peligro','El contenido no corresponde a una imagen PNG, JPG ni TIF']);
-  else if(!(ext===tipoReal||(ext==='jpeg'&&tipoReal==='jpg')||(ext==='tiff'&&tipoReal==='tif')))hallazgos.push(['aviso','La extensión .'+ext+' no coincide con el contenido real ('+tipoReal.toUpperCase()+')']);
+  const tipoReal=_formatoImagen(b);
+  if(!tipoReal)hallazgos.push(['peligro','El contenido no corresponde a ninguna imagen conocida (PNG, JPG, TIF, HEIC, WEBP, AVIF, BMP ni GIF)']);
+  else if((_EXT_IMG[tipoReal]||[]).indexOf(ext)<0)
+    hallazgos.push(['aviso','La extensión .'+ext+' no coincide con el contenido real ('+tipoReal.toUpperCase()+'). Es normal en fotos de teléfono y no impide usarla.']);
   return{nivel:_peorNivel(hallazgos),hallazgos,nota:''};
 }
 async function _revisarDocx(buf){
@@ -3453,28 +3475,95 @@ async function renderRasterPlan(file){
     const canvas=(Math.max(w,h)>2200)?_canvasFromSource(full,w,h,2200):full;
     return {canvas,pages:1,width:canvas.width,height:canvas.height};
   }
-  // PNG / JPG (y demás formatos soportados por el navegador)
+  // PNG / JPG / HEIC y demás formatos que el navegador sepa decodificar.
+  //
+  // Se intenta primero `createImageBitmap`, por dos razones concretas:
+  //   · Es la única vía por la que Safari (iOS 17+ / macOS) decodifica HEIC, el
+  //     formato con el que fotografían por omisión los iPhone y muchos Android.
+  //   · Hay que pedirle `imageOrientation:'from-image'`. Una foto tomada en
+  //     vertical lleva la rotación en una etiqueta EXIF, no en los píxeles.
+  //     `<img>` la aplica por su cuenta, pero `createImageBitmap` NO lo hace por
+  //     omisión: sin esa opción, pasar a esta vía dejaría el plano acostado y el
+  //     OCR no reconocería una sola cifra. La opción conserva el comportamiento
+  //     correcto que ya había, no lo añade.
+  // Si no está disponible o falla, se recurre a `new Image()`, que es lo que
+  // funciona en navegadores antiguos.
+  const w0=await piDecodificaImagen(file);
+  const canvas=_canvasFromSource(w0.src,w0.w,w0.h,2200);
+  if(w0.cerrar)w0.cerrar();
+  return {canvas,pages:1,width:canvas.width,height:canvas.height};
+}
+
+/* ¿Es un HEIC/HEIF? Se mira la caja `ftyp` del contenedor en vez de fiarse de la
+   extensión, porque una foto compartida desde la galería del teléfono llega a
+   menudo sin extensión o renombrada a .jpg sin convertir el contenido. */
+async function piEsHeic(file){
+  try{
+    const b=new Uint8Array(await file.slice(0,16).arrayBuffer());
+    if(b.length<12)return false;
+    if(!(b[4]===0x66&&b[5]===0x74&&b[6]===0x79&&b[7]===0x70))return false;  // 'ftyp'
+    const marca=String.fromCharCode(b[8],b[9],b[10],b[11]).toLowerCase();
+    return ['heic','heix','heim','heis','hevc','hevx','mif1','msf1'].indexOf(marca)>=0;
+  }catch(e){return false;}
+}
+
+/* Decodifica el archivo a algo que `drawImage` acepte, probando las dos vías.
+   Devuelve {src,w,h,cerrar} o lanza un error explicando qué hacer. */
+async function piDecodificaImagen(file){
+  if(typeof createImageBitmap==='function'){
+    try{
+      const bm=await createImageBitmap(file,{imageOrientation:'from-image'});
+      if(bm&&bm.width&&bm.height)
+        return {src:bm,w:bm.width,h:bm.height,cerrar:function(){try{bm.close();}catch(e){}}};
+    }catch(e){/* sigue con <img> */}
+  }
   const url=URL.createObjectURL(file);
   try{
     const img=await new Promise((res,rej)=>{
       const im=new Image();
       im.onload=()=>res(im);
-      im.onerror=()=>rej(new Error('No se pudo leer la imagen del plano'));
+      im.onerror=()=>rej(new Error('decodificación fallida'));
       im.src=url;
     });
-    const w=img.naturalWidth,h=img.naturalHeight;
-    if(!w||!h)throw new Error('Imagen del plano con dimensiones inválidas');
-    const canvas=_canvasFromSource(img,w,h,2200);
-    return {canvas,pages:1,width:canvas.width,height:canvas.height};
+    if(!img.naturalWidth||!img.naturalHeight)throw new Error('dimensiones inválidas');
+    return {src:img,w:img.naturalWidth,h:img.naturalHeight,cerrar:null};
+  }catch(e){
+    // El navegador no sabe abrirlo. Si es HEIC, el motivo es conocido y tiene
+    // arreglo en el propio teléfono: merece decirlo en vez de un error opaco.
+    if(await piEsHeic(file))
+      throw new Error('la foto está en formato HEIC y este navegador no puede abrirlo. '
+        +'En el iPhone: Ajustes → Cámara → Formatos → «Más compatible», y vuelva a tomarla; '
+        +'o compártala por correo o WhatsApp, que la convierten a JPG. '
+        +'En Android: Cámara → Ajustes → desactive «fotos HEIF/alta eficiencia». '
+        +'También sirve abrirla en Safari, que sí lee HEIC.');
+    throw new Error('No se pudo leer la imagen del plano ('
+      +(file.type||'tipo desconocido')+'). Pruebe a guardarla como JPG o PNG.');
   }finally{URL.revokeObjectURL(url);}
 }
 
 /* Renderiza el plano según su tipo (PDF o imagen) al canvas de procesamiento. */
-const PLAN_IMG_EXT=['.png','.jpg','.jpeg','.tif','.tiff'];
+/* Formatos de imagen admitidos. Los cuatro últimos son de cámara de teléfono:
+   HEIC/HEIF es el formato por omisión de iPhone y de buena parte de Android,
+   y WEBP/AVIF aparecen al compartir o editar la foto. */
+const PLAN_IMG_EXT=['.png','.jpg','.jpeg','.tif','.tiff','.heic','.heif','.webp','.avif','.bmp'];
+/* Una foto de teléfono puede llegar sin extensión (compartida desde la galería)
+   o con una que no esté en la lista, pero el navegador sí sabe que es una
+   imagen: el tipo MIME del archivo decide igual que la extensión. */
+function esArchivoImagen(file){
+  if(!file)return false;
+  if(isPlanImage(file.name))return true;
+  var t=(file.type||'').toLowerCase();
+  return t.indexOf('image/')===0;
+}
 function isPlanImage(name){const n=(name||'').toLowerCase();return PLAN_IMG_EXT.some(e=>n.endsWith(e));}
 function isPlanPdf(name){return (name||'').toLowerCase().endsWith('.pdf');}
+/* Igual que con las imágenes: si el nombre no lo dice, lo dice el tipo MIME. */
+function esArchivoPdf(file){
+  if(!file)return false;
+  return isPlanPdf(file.name)||(file.type||'').toLowerCase()==='application/pdf';
+}
 async function renderPlanFirstPage(file){
-  if(isPlanPdf(file.name))return await renderPdfFirstPage(file);
+  if(esArchivoPdf(file))return await renderPdfFirstPage(file);
   return await renderRasterPlan(file);
 }
 
@@ -3666,11 +3755,11 @@ async function applyPdfManualFit(){
 }
 
 async function handlePdfPlanUpload(file){
-  if(!file||!(isPlanPdf(file.name)||isPlanImage(file.name))){toast('Seleccione un plano en PDF, PNG, JPG o TIF',true);return;}
+  if(!file||!(esArchivoPdf(file)||esArchivoImagen(file))){toast('Seleccione un plano en PDF o una imagen (PNG, JPG, TIF, HEIC o una foto del teléfono)',true,6000);return;}
   if(!S.uGJ){toast('Primero cargue el polígono del predio',true,5000);document.getElementById('pdf-fi').value='';return;}
   if(S.pdfMode!=='automatic'&&S.pdfMode!=='manual'){toast('Seleccione primero el modo automático o manual',true,4500);document.getElementById('pdf-fi').value='';return;}
   const manual=S.pdfMode==='manual';
-  const isImg=!isPlanPdf(file.name);
+  const isImg=!esArchivoPdf(file);
   const tipo=isImg?'imagen':'PDF';
   if(!await revisarArchivoAntesDeUsar(file,isImg?'imagen':'pdf')){document.getElementById('pdf-fi').value='';toast('Carga del plano cancelada tras la revisión',true,3500);return;}
   showProg(true);setProg(15,`Leyendo plano (${tipo})…`);
@@ -7554,7 +7643,11 @@ function openPlanoImport(){
   var fi=document.getElementById('pi-fi');
   if(!fi){
     fi=document.createElement('input');fi.type='file';fi.id='pi-fi';
-    fi.accept='.pdf,.png,.jpg,.jpeg,.tif,.tiff,application/pdf,image/png,image/jpeg,image/tiff';
+    // `image/*` es lo que hace que el selector del teléfono deje elegir las
+    // fotos: Android filtra por tipo MIME, no por extensión, y las cámaras
+    // modernas guardan en HEIC. Además, con `image/*` iOS suele entregar la
+    // foto ya convertida a JPEG en vez del HEIC original.
+    fi.accept='.pdf,.png,.jpg,.jpeg,.tif,.tiff,.heic,.heif,.webp,.avif,.bmp,application/pdf,image/*';
     fi.style.display='none';fi.addEventListener('change',function(e){var f=e.target.files&&e.target.files[0];e.target.value='';if(f)piOnFile(f);});
     document.body.appendChild(fi);
   }
@@ -7564,7 +7657,11 @@ function openPlanoImport(){
 async function piOnFile(file){
   var mb=(file.size||0)/1048576;
   if(mb>PLANO_MAX_MB){piToast('El archivo supera '+PLANO_MAX_MB+' MB. Reduzca la resolución del plano.',true,5000);return;}
-  var clase=isPlanPdf(file.name)?'pdf':'imagen';
+  var clase=esArchivoPdf(file)?'pdf':'imagen';
+  if(clase==='imagen'&&!esArchivoImagen(file)){
+    piToast('Ese archivo no parece un plano: use un PDF o una imagen (PNG, JPG, TIF, HEIC o una foto del teléfono).',true,6000);
+    return;
+  }
   var ok=await revisarArchivoAntesDeUsar(file,clase,file.name);
   if(!ok)return;
   var st=piNewState();
@@ -7576,7 +7673,7 @@ async function piOnFile(file){
     // hasta que piLoadDoc haya abierto y rasterizado el PDF o la imagen.
     PI_CUR='prepare';
     await piLoadDoc();
-  }catch(e){piToast('No se pudo abrir el plano: '+e.message,true,6000);console.error(e);piCloseWiz();}
+  }catch(e){piToast('No se pudo abrir el plano: '+e.message,true,14000);console.error(e);piCloseWiz();}
 }
 
 async function piLoadDoc(){
