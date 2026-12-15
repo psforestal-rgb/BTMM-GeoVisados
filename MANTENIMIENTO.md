@@ -34,6 +34,7 @@ python3 scripts/check_consistency.py       # invariantes del repo (sin red)
 python3 scripts/check_cdn_integrity.py     # contrato con el CDN (necesita red)
 node scripts/plano_import.test.mjs         # núcleo «Importar predio desde plano» (sin red)
 node scripts/worker_router.test.mjs        # enrutado del Worker de Cloudflare (sin red)
+node scripts/formatos_imagen.test.mjs      # formatos de imagen aceptados (sin red)
 npm i playwright && npx playwright install chromium
 node scripts/smoke_test.mjs                # E2E: carga, SRI, CSP, análisis
 ```
@@ -51,6 +52,27 @@ no sean http/https; que `/ia-plano` valida tipo, formato, tamaño y origen antes
 de llamar a nadie; y que cualquier otra ruta conserva la respuesta que el Worker
 daba antes de añadir la IA. Importa: ese archivo **reemplaza el Worker entero**,
 así que un descuido ahí deja el visor sin capas.
+
+`formatos_imagen.test.mjs` prueba el reconocimiento de formatos de imagen contra
+cabeceras de archivo reales. Existe por un fallo concreto: **no se podían usar
+fotos de teléfono como plano**. El iPhone y buena parte de los Android guardan en
+HEIC, y el visor solo conocía PNG, JPG y TIF, así que (1) el selector de archivos
+no dejaba elegir la foto y (2) si se colaba, la revisión de seguridad la marcaba
+en ROJO —«el contenido no corresponde a una imagen»— y el usuario la cancelaba
+creyendo que era peligrosa.
+
+Dos reglas al tocar esta zona:
+
+- **El tipo MIME decide igual que la extensión.** Una foto compartida desde la
+  galería llega a menudo sin extensión, o renombrada a `.jpg` sin convertir el
+  contenido. Use `esArchivoImagen(file)` / `esArchivoPdf(file)`, no
+  `isPlanImage(file.name)` a secas.
+- **Si añade un formato a `PLAN_IMG_EXT`, añádalo también a `_formatoImagen` y a
+  `_EXT_IMG`.** Si no, el formato se acepta en el selector pero la revisión de
+  seguridad lo marca como peligro, que es justo el fallo de origen. Y si pasa a
+  usar `createImageBitmap` en algún sitio nuevo, páse siempre
+  `imageOrientation:'from-image'`: a diferencia de `<img>`, no aplica la rotación
+  EXIF por omisión, y sin ella las fotos verticales entran acostadas.
 
 Los tres se ejecutan automáticamente en GitHub Actions (`ci.yml` en cada
 push/PR; `vigilancia-dependencias.yml` cada lunes).
